@@ -1,6 +1,13 @@
 # Vinnova MCP Server
 
-En MCP-server (Model Context Protocol) för Vinnovas öppna projektdata. Den körs lokalt och fungerar med Claude Desktop och andra MCP-klienter som startar servrar över stdio.
+En MCP-server (Model Context Protocol) för Vinnovas öppna projektdata. Den körs på din egen dator och kopplas in i Claude-appen eller ChatGPT-appen för datorer.
+
+| Var | Fungerar den? |
+|---|---|
+| Claude-appen för datorer | Ja |
+| ChatGPT-appen för datorer | Bör fungera enligt [OpenAIs dokumentation](https://learn.chatgpt.com/docs/extend/mcp.md), men är inte testad |
+| claude.ai eller chatgpt.com i webbläsaren | Nej |
+| Mobilapparna | Nej |
 
 ## Verktyg
 
@@ -18,133 +25,100 @@ En MCP-server (Model Context Protocol) för Vinnovas öppna projektdata. Den kö
 * Namn stavas olika ("Malmö stad", "Malmö kommun"). Statistiken slår bara ihop skillnader i stora och små bokstäver.
 * Beviljat bidrag gäller hela projektet.
 
-## Installation
+## Kom igång, steg för steg
 
-### Förutsättningar
+Du behöver inte kunna programmera. Räkna med en kvart. Du gör det här en gång.
 
-Innan du börjar måste du ha följande installerat:
+Guiden är testad på Mac med Claude-appen. Stegen för Windows och ChatGPT är inte testade. På en jobbdator kan du behöva be IT om lov att installera program.
 
-* **Node.js** (version 18 eller senare) - [Ladda ner från nodejs.org](https://nodejs.org/)
-* **Git** - [Ladda ner från git-scm.com](https://git-scm.com/)
+### 1. Installera Node.js
 
-Du kan verifiera att de är installerade genom att köra:
-```bash
-node --version
-npm --version
-git --version
-```
+Node.js är programmet som kör servern. Ladda ner versionen märkt **LTS** från [nodejs.org](https://nodejs.org/) och installera den som vilket program som helst.
 
-### Steg 1: Klona repositoryt
+### 2. Hämta servern
 
-Välj en plats på din dator där du vill spara projektet (t.ex. `~/projects` eller `~/Desktop`), öppna Terminal/Kommandotolken och kör:
+1. Gå till [github.com/tomellen/vinnova-mcp-server](https://github.com/tomellen/vinnova-mcp-server).
+2. Klicka på den gröna knappen **Code** och välj **Download ZIP**.
+3. Packa upp filen och flytta mappen till en plats där den får ligga kvar, till exempel din hemmapp. **Flyttar eller tar du bort mappen senare slutar servern fungera.**
 
-```bash
-git clone https://github.com/tomellen/vinnova-mcp-server
-cd vinnova-mcp-server
-```
+### 3. Öppna ett terminalfönster i mappen
 
-### Steg 2: Installera och bygg
+Terminalen är ett fönster där du skriver kommandon.
+
+* **Mac:** öppna programmet **Terminal**. Skriv `cd ` (med mellanslag efter), dra mappen från Finder till fönstret och tryck Enter.
+* **Windows:** öppna mappen i Utforskaren, högerklicka på en tom yta och välj **Öppna i terminal**.
+
+### 4. Förbered servern
+
+Kopiera ett kommando i taget, klistra in det i terminalen och tryck Enter. Vänta tills det är klart innan du tar nästa.
 
 ```bash
 npm install
-npm run build
 ```
 
-Efter detta kommer en `build`-mapp att skapas med den kompilerade servern.
-
-### Steg 3: Hämta datan
+```bash
+npm run build
+```
 
 ```bash
 npm run sync
 ```
 
-Hämtar alla projekt (cirka 80 MB, ungefär 3–4 minuter) till `~/.cache/vinnova-mcp/projekt.json`. Steget är frivilligt: annars börjar servern hämta när den startar, och verktygen svarar under tiden att hämtningen pågår.
+Det sista hämtar alla projekt från Vinnova (cirka 80 MB) och tar 3–4 minuter. Det är klart när det står `Klart: … projekt sparade.`
 
-`npm test` kör testerna.
+### 5. Ta reda på två sökvägar
 
-## Konfiguration för Claude Desktop
+Apparna behöver veta var Node.js och servern finns. Skriv i samma terminalfönster:
 
-### macOS
+* **Mac:** `which node` och sedan `pwd`
+* **Windows:** `where.exe node` och sedan `cd`
 
-1. Öppna `~/Library/Application Support/Claude/claude_desktop_config.json` i en textredigerare
-2. Lägg till följande (byt ut `/path/to/vinnova-mcp-server` mot den faktiska sökvägen där du klonarde repositoryt):
+Det första svaret är **sökvägen till Node**, till exempel `/usr/local/bin/node` eller `C:\Program Files\nodejs\node.exe`. Det andra är **mappens sökväg**. Lägg till `/build/index.js` efter den, så har du **sökvägen till servern**.
 
-```json
-{
-  "mcpServers": {
-    "vinnova": {
-      "command": "node",
-      "args": ["/path/to/vinnova-mcp-server/build/index.js"]
-    }
-  }
-}
-```
+### 6a. Koppla in i Claude-appen
 
-**Exempel**: Om du klonaide i din hemkatalog skulle det vara:
-```json
-{
-  "mcpServers": {
-    "vinnova": {
-      "command": "node",
-      "args": ["/Users/dittnamn/vinnova-mcp-server/build/index.js"]
-    }
-  }
-}
-```
-
-3. Spara filen och starta om Claude Desktop helt (stäng och öppna igen)
-
-### Windows
-
-1. Öppna `%APPDATA%\Claude\claude_desktop_config.json` i en textredigerare (använd Notepad eller en annan textredigerare)
-2. Lägg till följande (byt ut `C:\path\to\vinnova-mcp-server` mot din faktiska sökväg):
+1. Öppna **Settings** (Inställningar) och välj **Developer**.
+2. Klicka på **Edit Config**. Filen `claude_desktop_config.json` visas. Öppna den i en textredigerare.
+3. Om filen är tom eller bara innehåller `{}`, ersätt allt med texten nedan och byt ut de två sökvägarna:
 
 ```json
 {
   "mcpServers": {
     "vinnova": {
-      "command": "node",
-      "args": ["C:\\path\\to\\vinnova-mcp-server\\build\\index.js"]
+      "command": "/usr/local/bin/node",
+      "args": ["/Users/dittnamn/vinnova-mcp-server-main/build/index.js"]
     }
   }
 }
 ```
 
-**Exempel**: Om du klonaide i `C:\Users\DittNamn\Documents` skulle det vara:
-```json
-{
-  "mcpServers": {
-    "vinnova": {
-      "command": "node",
-      "args": ["C:\\Users\\DittNamn\\Documents\\vinnova-mcp-server\\build\\index.js"]
-    }
-  }
-}
-```
+   I Windows skriver du snedstreck åt det här hållet: `C:/Program Files/nodejs/node.exe`.
 
-3. Spara filen och starta om Claude Desktop helt (stäng och öppna igen)
+   Finns det redan innehåll i filen, lägg bara till `vinnova`-delen under `mcpServers`, med ett kommatecken mot det som står före. Spara en kopia av filen först.
 
-### Linux
+4. Spara, avsluta Claude helt (Mac: Cmd+Q) och öppna igen.
+5. Öppna en ny chatt, klicka på **+** vid meddelanderutan och välj **Connectors**. Där ska `vinnova` finnas.
 
-1. Öppna `~/.config/Claude/claude_desktop_config.json` i en textredigerare
-2. Lägg till samma JSON som macOS-exemplet ovan, men använd din Linux-sökväg:
+### 6b. Koppla in i ChatGPT-appen
 
-```json
-{
-  "mcpServers": {
-    "vinnova": {
-      "command": "node",
-      "args": ["/home/dittnamn/vinnova-mcp-server/build/index.js"]
-    }
-  }
-}
-```
+1. Öppna **Settings** och välj **MCP servers**.
+2. Klicka på **Add server**.
+3. Ge den namnet `vinnova` och välj **STDIO**.
+4. Ange sökvägen till Node som kommando och sökvägen till servern som argument.
+5. Spara och välj **Restart**.
+6. Skriv `/mcp` i meddelanderutan för att se att `vinnova` är ansluten.
 
-3. Spara filen och starta om Claude Desktop helt
+OpenAIs dokumentation säger inte om servern går att använda i vanlig chatt eller bara i Codex-delen av appen. Fungerar den inte i chatten, prova i Codex.
 
-### Verifiera att det fungerar
+### 7. Prova
 
-Efter att Claude Desktop startar om bör du se ett Vinnova-icon i Claude-chats. Om du inte ser det, se **Felsökning** nedan.
+> Sök i Vinnova efter projekt om cirkulär ekonomi som startade 2023.
+
+Appen kan be dig godkänna att verktyget används första gången.
+
+### Uppdatera servern
+
+Data uppdateras av sig själv. För en ny version av servern: ladda ner ZIP-filen igen, lägg mappen på samma plats och kör `npm install` och `npm run build`.
 
 ## Testa utan Claude
 
@@ -152,7 +126,7 @@ Efter att Claude Desktop startar om bör du se ett Vinnova-icon i Claude-chats. 
 npx @modelcontextprotocol/inspector node build/index.js
 ```
 
-Inspector är ett testverktyg och kopplar inte servern till ChatGPT. ChatGPT kräver en server som nås över nätet, vilket den här inte är.
+Inspector är ett testverktyg för utvecklare. `npm test` kör testerna.
 
 ## Exempelfrågor
 
@@ -166,53 +140,14 @@ Servern svarar alltid från den lokala kopian. Är den äldre än ett dygn hämt
 
 ## Felsökning
 
-### Vinnova-ikonen visas inte i Claude Desktop
+| Problem | Gör så här |
+|---|---|
+| `command not found: node` eller `npm` | Stäng terminalen och öppna den igen efter installationen av Node.js. |
+| `vinnova` syns inte i appen | Kontrollera de två sökvägarna, att `build/index.js` finns och att du avslutade appen helt. |
+| Verktyget svarar att data hämtas | Vänta några minuter, eller kör `npm run sync`. |
+| Appen slutar starta servern efter ändring i konfigurationsfilen | Kontrollera kommatecken och citattecken, eller lägg tillbaka din kopia av filen. |
 
-**Problem**: Efter att ha lagt till MCP-servern och startat om Claude Desktop ser du inte Vinnova-verktyget.
-
-**Lösningar**:
-
-1. **Verifiera sökvägen**: Öppna `claude_desktop_config.json` igen och kontrollera att sökvägen är helt korrekt och att filen `build/index.js` finns på den platsen.
-
-2. **Verifiera byggning**: Gå tillbaka till `vinnova-mcp-server`-mappen och kör:
-   ```bash
-   npm run build
-   ```
-   Se till att det inte finns några felmeddelanden.
-
-3. **Kontrollera Node.js**: Verifiera att `node build/index.js` fungerar korrekt i terminalen (utan fel).
-
-4. **Visa dolda filer**: På macOS och Linux kan du behöva visa dolda filer för att hitta `.config`-mappen:
-   - macOS: Tryck `Cmd+Shift+.` i Finder
-   - Linux: Använd `ls -la` i terminalen
-
-5. **Starta om fullständigt**: Stäng Claude Desktop helt (inte bara minimeringen) och starta den igen.
-
-### Fel vid körning
-
-**Problem**: `command not found: node` eller liknande fel
-
-**Lösning**: Node.js är inte installerat eller är inte i din PATH. Installera Node.js från https://nodejs.org/
-
-**Problem**: `ENOENT: no such file or directory`
-
-**Lösning**: Sökvägen i `claude_desktop_config.json` är felaktig. Verifiera den igen.
-
-### Claude kan inte hitta verktyget
-
-**Problem**: MCP-servern startar men Claude hittar inte Vinnova-verktyget i sökresultat.
-
-**Lösning**: 
-- Starta om Claude Desktop igen
-- Testa att skriva "Vinnova" i en chat för att se om auto-complete visar verktyget
-
-### Andra problem
-
-Om du stöter på andra problem:
-
-1. Kontrollera att du är online och kan nå https://data.vinnova.se/api/projekt/
-2. Kolla Vinnovas API-status
-3. Öppna ett issue på GitHub: https://github.com/tomellen/vinnova-mcp-server/issues
+Annars: [öppna ett ärende på GitHub](https://github.com/tomellen/vinnova-mcp-server/issues).
 
 ## Licens
 
