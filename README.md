@@ -1,41 +1,22 @@
 # Vinnova MCP Server
 
-En MCP-server (Model Context Protocol) för åtkomst till Vinnovas öppna projektdata. Fungerar med både Claude Desktop och ChatGPT.
+En MCP-server (Model Context Protocol) för Vinnovas öppna projektdata. Den körs lokalt och fungerar med Claude Desktop och andra MCP-klienter som startar servrar över stdio.
 
-## Funktioner
+## Verktyg
 
-Servern tillhandahåller följande verktyg:
+| Verktyg | Gör |
+|---|---|
+| `search_vinnova_projects` | Söker på koordinator, sökord, projektstart och belopp. Ger antal träffar, total summa och en sida med projekt. |
+| `get_vinnova_project` | Hämtar alla uppgifter om ett projekt via diarienummer, t.ex. `2010-01996`. |
+| `get_organization_projects` | Projekt som en organisation koordinerar, med summa och matchade namnvarianter. |
+| `get_vinnova_statistics` | Antal, summor, största koordinatorer och fördelning per startår. Tar samma filter som sökningen. |
 
-### 1. search_vinnova_projects
+## Vad datan inte innehåller
 
-Sök efter Vinnova-finansierade projekt med valfria filter:
-
-* Organisation (delmatchning)
-* Nyckelord (i titel, sammanfattning eller utlysningsnamn)
-* Datumintervall (från/till) - **VIKTIGT**: Använd specifika datum för att minska API-belastning
-* Kommun (delmatchning, t.ex. "Malmö", "Lund")
-* Län (delmatchning, t.ex. "Skåne", "Stockholm")
-* Finansieringsbelopp (min/max)
-* Begränsning av antal resultat
-
-**Prestandatips**: För årsspecifika frågor (t.ex. "projekt från 2023"), ange både startDate och endDate för att bara hämta relevant data från API:et.
-
-### 2. get_vinnova_project
-
-Hämta detaljerad information om ett specifikt projekt via dess projekt-ID.
-
-### 3. get_organization_projects
-
-Hämta alla projekt för en specifik organisation med totalsummor.
-
-### 4. get_vinnova_statistics
-
-Få aggregerad statistik om Vinnova-finansiering:
-
-* Totalt antal projekt och finansiering
-* Genomsnittlig finansiering
-* Topp 10 organisationer
-* Projektfördelning per år
+* Bara **koordinatorn** anges, inte övriga deltagare.
+* **Kommun, län och organisationsnummer** finns inte. En sökning på "Malmö" matchar organisationsnamn, inte var organisationen ligger.
+* Namn stavas olika ("Malmö stad", "Malmö kommun"). Statistiken slår bara ihop skillnader i stora och små bokstäver.
+* Beviljat bidrag gäller hela projektet.
 
 ## Installation
 
@@ -43,7 +24,7 @@ Få aggregerad statistik om Vinnova-finansiering:
 
 Innan du börjar måste du ha följande installerat:
 
-* **Node.js** (version 16 eller senare) - [Ladda ner från nodejs.org](https://nodejs.org/)
+* **Node.js** (version 18 eller senare) - [Ladda ner från nodejs.org](https://nodejs.org/)
 * **Git** - [Ladda ner från git-scm.com](https://git-scm.com/)
 
 Du kan verifiera att de är installerade genom att köra:
@@ -71,15 +52,15 @@ npm run build
 
 Efter detta kommer en `build`-mapp att skapas med den kompilerade servern.
 
-### Steg 3: Testa servern (valfritt men rekommenderat)
-
-För att verifiera att allt fungerar kan du testa servern innan du lägger till den i Claude Desktop:
+### Steg 3: Hämta datan
 
 ```bash
-node build/index.js
+npm run sync
 ```
 
-Du bör se output som indikerar att servern är igång. Tryck `Ctrl+C` för att stoppa den.
+Hämtar alla projekt (cirka 80 MB, ungefär 3–4 minuter) till `~/.cache/vinnova-mcp/projekt.json`. Steget är frivilligt: annars börjar servern hämta när den startar, och verktygen svarar under tiden att hämtningen pågår.
+
+`npm test` kör testerna.
 
 ## Konfiguration för Claude Desktop
 
@@ -165,102 +146,23 @@ Du bör se output som indikerar att servern är igång. Tryck `Ctrl+C` för att 
 
 Efter att Claude Desktop startar om bör du se ett Vinnova-icon i Claude-chats. Om du inte ser det, se **Felsökning** nedan.
 
-## Konfiguration för ChatGPT (via MCP Inspector)
-
-1. Installera MCP Inspector:
-
-```bash
-npm install -g @modelcontextprotocol/inspector
-```
-
-2. I `vinnova-mcp-server`-mappen kör du:
+## Testa utan Claude
 
 ```bash
 npx @modelcontextprotocol/inspector node build/index.js
 ```
 
-3. Öppna webbläsaren på den URL som visas (vanligtvis http://localhost:5173)
-4. Använd Inspector för att testa servern och integrera med ChatGPT
+Inspector är ett testverktyg och kopplar inte servern till ChatGPT. ChatGPT kräver en server som nås över nätet, vilket den här inte är.
 
-## Användningsexempel
+## Exempelfrågor
 
-### Exempel 1: Sök projekt om AI
+Se [EXAMPLES.md](EXAMPLES.md).
 
-```
-Sök efter Vinnova-projekt som handlar om artificiell intelligens
-```
+## API-källa och cache
 
-### Exempel 2: Hitta en organisations projekt
+Data hämtas från `https://data.vinnova.se/api/projekt/{datum}`, där datumet betyder **ändrade från och med**, inte projektstart. Datan är fri att använda (Public Domain Mark).
 
-```
-Vilka projekt har Chalmers fått finansiering för från Vinnova?
-```
-
-### Exempel 3: Regional sökning (optimerad)
-
-```
-Vilka Vinnova-projekt fick skånska kommuner 2023?
-```
-
-Detta kommer nu automatiskt begränsa API-anropet till 2023 och filtrera på Skåne.
-
-### Exempel 4: Kommun-specifik sökning
-
-```
-Visa projekt i Malmö kommun från 2022-2024
-```
-
-### Exempel 5: Statistik
-
-```
-Visa statistik över Vinnova-finansiering från 2020
-```
-
-### Exempel 6: Sök efter finansiering
-
-```
-Hitta projekt med finansiering över 10 miljoner kronor
-```
-
-### Exempel 7: Hämta detaljer om ett projekt
-
-Efter att ha sökt och hittat ett projekt-ID kan du få detaljerad information:
-
-```
-Hämta detaljer om projekt med ID: ABC123
-```
-
-(Projekt-ID får du från sökresultaten i tidigare exempel)
-
-## API-källa
-
-Data hämtas från Vinnovas öppna API:
-
-* Bas-URL: https://data.vinnova.se/api/projekt/
-* Startdatum för data: 2001-01-01
-
-## Cachning
-
-Servern cachar API-anrop i 1 timme för att minska belastningen på Vinnovas API och förbättra prestanda.
-
-## Datastruktur
-
-Projektdata innehåller följande fält:
-
-* `projektID`: Unikt projekt-ID
-* `projektTitel`: Projektets titel
-* `projektStart`: Startdatum
-* `projektSlut`: Slutdatum
-* `utlysningNamn`: Namn på utlysningen
-* `organisationNamn`: Mottagande organisations namn
-* `organisationOrganisationsNummer`: Organisationsnummer
-* `organisationKommun`: Kommun
-* `organisationLan`: Län
-* `beviljandeAr`: År för beviljandet
-* `beviljatBidrag`: Beviljade bidrag i SEK
-* `projektStatus`: Projektets status
-* `sammanfattning`: Projektsammanfattning
-* `koordinator`: Om organisationen är koordinator
+Servern svarar alltid från den lokala kopian. Är den äldre än ett dygn hämtas ändringar i bakgrunden, och en gång i månaden hämtas allt på nytt. Varje svar anger när kopian uppdaterades (`dataUpdated`). Enskilda projekt slås upp direkt i API:et. Mappen kan ändras med miljövariabeln `VINNOVA_CACHE_DIR`.
 
 ## Felsökning
 

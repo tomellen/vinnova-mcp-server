@@ -1,6 +1,6 @@
 {
   "name": "vinnova-mcp-server",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "MCP server for Vinnova's open project data",
   "type": "module",
   "main": "build/index.js",
@@ -10,7 +10,9 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
-    "start": "node build/index.js"
+    "start": "node build/index.js",
+    "test": "tsc && node --test test/*.test.js",
+    "sync": "node build/index.js --sync"
   },
   "keywords": [
     "mcp",
@@ -27,5 +29,8 @@
   "devDependencies": {
     "@types/node": "^22.10.5",
     "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }

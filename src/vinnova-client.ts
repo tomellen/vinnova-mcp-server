@@ -1,175 +1,175 @@
 import axios from 'axios';
-import { VinnovaProject, SearchParams } from './types.js';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { ApiProject } from './types.js';
 
 const BASE_URL = 'https://data.vinnova.se/api/projekt';
-const CACHE_TTL = 3600000; // 1 hour in milliseconds
+const FIRST_DATE = '2001-01-01';
+
+const DAY = 24 * 60 * 60 * 1000;
+/** Så gammal får kopian bli innan ändringar hämtas. */
+const REFRESH_AFTER = DAY;
+/** Så ofta hämtas allt på nytt, så att borttagna poster försvinner. */
+const FULL_SYNC_AFTER = 30 * DAY;
+/** Hela datamängden tog drygt tre minuter att hämta i december 2026. */
+const FULL_TIMEOUT = 10 * 60 * 1000;
+const SINGLE_TIMEOUT = 30 * 1000;
+
+interface CacheFile {
+  syncedAt: number;
+  fullSyncAt: number;
+  projects: ApiProject[];
+}
+
+export class SyncInProgressError extends Error {
+  constructor(lastError?: string) {
+    super(
+      'Vinnovas projektdata hämtas för första gången. Det tar oftast 3–5 minuter. Försök igen om en stund.' +
+        (lastError ? ` Förra försöket misslyckades: ${lastError}` : '')
+    );
+  }
+}
+
+/** Kastar fel om svaret inte ser ut som förväntat, hellre än att tyst ge noll träffar. */
+function assertProjects(data: unknown): ApiProject[] {
+  const ok =
+    Array.isArray(data) &&
+    data.every(p => typeof p?.Diarienummer === 'string') &&
+    (data.length === 0 || ('Ärenderubrik' in data[0] && 'KoordinatorOrg' in data[0]));
+  if (!ok) {
+    throw new Error('Oväntat svar från Vinnovas API. Formatet kan ha ändrats.');
+  }
+  return data as ApiProject[];
+}
+
+async function fetchFromApi(path: string, timeout: number): Promise<ApiProject[]> {
+  try {
+    const response = await axios.get(`${BASE_URL}/${path}`, {
+      timeout,
+      maxContentLength: 500 * 1024 * 1024,
+    });
+    return assertProjects(response.data);
+  } catch (error) {
+    if (axios.isAxiosError(error)) {
+      throw new Error(`Kunde inte hämta data från Vinnova: ${error.message}`);
+    }
+    throw error;
+  }
+}
+
+export function mergeProjects(old: ApiProject[], changed: ApiProject[]): ApiProject[] {
+  const byId = new Map(old.map(p => [p.Diarienummer, p]));
+  for (const project of changed) byId.set(project.Diarienummer, project);
+  return [...byId.values()];
+}
 
 export class VinnovaClient {
-  private cache: Map<string, { data: VinnovaProject[]; timestamp: number }> = new Map();
+  private cache?: CacheFile;
+  private syncing?: Promise<void>;
+  private lastError?: string;
+  private readonly cacheDir: string;
 
-  async fetchProjects(startDate: string = '2001-01-01'): Promise<VinnovaProject[]> {
-    const cacheKey = `projects_${startDate}`;
-    const cached = this.cache.get(cacheKey);
+  constructor(
+    cacheDir = process.env.VINNOVA_CACHE_DIR ?? join(homedir(), '.cache', 'vinnova-mcp'),
+    private readonly fetcher = fetchFromApi
+  ) {
+    this.cacheDir = cacheDir;
+  }
 
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
-      return cached.data;
+  private get cachePath(): string {
+    return join(this.cacheDir, 'projekt.json');
+  }
+
+  private async load(): Promise<void> {
+    if (this.cache) return;
+    try {
+      const parsed = JSON.parse(await readFile(this.cachePath, 'utf8')) as CacheFile;
+      assertProjects(parsed.projects);
+      this.cache = parsed;
+    } catch {
+      // Saknad eller trasig fil: hämtas på nytt.
+    }
+  }
+
+  private async save(cache: CacheFile): Promise<void> {
+    await mkdir(this.cacheDir, { recursive: true });
+    const tmp = `${this.cachePath}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(cache));
+    await rename(tmp, this.cachePath);
+  }
+
+  /** Hämtar allt, eller bara ändringarna sedan förra gången. */
+  sync(forceFull = false): Promise<void> {
+    this.syncing ??= this.runSync(forceFull)
+      .then(() => {
+        this.lastError = undefined;
+      })
+      .catch(error => {
+        this.lastError = error instanceof Error ? error.message : String(error);
+        throw error;
+      })
+      .finally(() => {
+        this.syncing = undefined;
+      });
+    return this.syncing;
+  }
+
+  private async runSync(forceFull: boolean): Promise<void> {
+    await this.load();
+    const startedAt = Date.now();
+    const full = forceFull || !this.cache || startedAt - this.cache.fullSyncAt > FULL_SYNC_AFTER;
+
+    // API:ets datum betyder "ändrad från och med". En dags överlapp täcker tidszoner.
+    const since = full ? FIRST_DATE : new Date(this.cache!.syncedAt - DAY).toISOString().slice(0, 10);
+    const fetched = await this.fetcher(since, FULL_TIMEOUT);
+    if (full && fetched.length === 0) {
+      throw new Error('Vinnovas API gav ett tomt svar. Den gamla kopian behålls.');
     }
 
+    this.cache = {
+      syncedAt: startedAt,
+      fullSyncAt: full ? startedAt : this.cache!.fullSyncAt,
+      projects: full ? fetched : mergeProjects(this.cache!.projects, fetched),
+    };
+    await this.save(this.cache);
+  }
+
+  private syncInBackground(): void {
+    this.sync().catch(error => console.error('Synkning misslyckades:', error.message));
+  }
+
+  /** Startar en hämtning vid behov utan att vänta på den. */
+  async warmUp(): Promise<void> {
+    await this.load();
+    if (!this.cache || Date.now() - this.cache.syncedAt > REFRESH_AFTER) {
+      this.syncInBackground();
+    }
+  }
+
+  /** Alla projekt ur den lokala kopian. Väntar aldrig på nätet. */
+  async getProjects(): Promise<{ projects: ApiProject[]; updated: string }> {
+    await this.warmUp();
+    if (!this.cache) throw new SyncInProgressError(this.lastError);
+    return {
+      projects: this.cache.projects,
+      updated: new Date(this.cache.syncedAt).toISOString(),
+    };
+  }
+
+  /** Ett projekt direkt från API:et, med den lokala kopian som reserv. */
+  async getProject(diarienummer: string): Promise<ApiProject | null> {
+    if (!/^\d{4}-\d{5}$/.test(diarienummer)) {
+      throw new Error('Ogiltigt diarienummer. Formatet är ÅÅÅÅ-NNNNN, till exempel 2010-01996.');
+    }
+    const find = (list: ApiProject[]) => list.find(p => p.Diarienummer === diarienummer) ?? null;
     try {
-      const response = await axios.get<VinnovaProject[]>(`${BASE_URL}/${startDate}`, {
-        timeout: 30000,
-        maxContentLength: 100 * 1024 * 1024, // 100MB
-      });
-
-      this.cache.set(cacheKey, {
-        data: response.data,
-        timestamp: Date.now(),
-      });
-
-      return response.data;
+      return find(await this.fetcher(diarienummer, SINGLE_TIMEOUT));
     } catch (error) {
-      if (axios.isAxiosError(error)) {
-        throw new Error(`Failed to fetch Vinnova data: ${error.message}`);
-      }
+      await this.load();
+      const cached = this.cache && find(this.cache.projects);
+      if (cached) return cached;
       throw error;
     }
-  }
-
-  async searchProjects(params: SearchParams): Promise<VinnovaProject[]> {
-    // Use a more recent start date if not specified to reduce data load
-    // If user asks for specific year, use that year as start date
-    let startDate = params.startDate || '2001-01-01';
-
-    // If endDate is specified and no startDate, use a reasonable default (5 years before endDate)
-    if (params.endDate && !params.startDate) {
-      const endYear = parseInt(params.endDate.substring(0, 4));
-      const startYear = Math.max(2001, endYear - 5);
-      startDate = `${startYear}-01-01`;
-    }
-
-    const allProjects = await this.fetchProjects(startDate);
-
-    let filtered = allProjects;
-
-    if (params.endDate) {
-      filtered = filtered.filter(p => {
-        if (!p.projektStart) return false;
-        return p.projektStart <= params.endDate!;
-      });
-    }
-
-    if (params.organization) {
-      const orgLower = params.organization.toLowerCase();
-      filtered = filtered.filter(p =>
-        p.organisationNamn?.toLowerCase().includes(orgLower)
-      );
-    }
-
-    if (params.keyword) {
-      const keywordLower = params.keyword.toLowerCase();
-      filtered = filtered.filter(p =>
-        p.projektTitel?.toLowerCase().includes(keywordLower) ||
-        p.sammanfattning?.toLowerCase().includes(keywordLower) ||
-        p.utlysningNamn?.toLowerCase().includes(keywordLower)
-      );
-    }
-
-    if (params.kommun) {
-      const kommunLower = params.kommun.toLowerCase();
-      filtered = filtered.filter(p =>
-        p.organisationKommun?.toLowerCase().includes(kommunLower)
-      );
-    }
-
-    if (params.lan) {
-      const lanLower = params.lan.toLowerCase();
-      filtered = filtered.filter(p =>
-        p.organisationLan?.toLowerCase().includes(lanLower)
-      );
-    }
-
-    if (params.minAmount !== undefined) {
-      filtered = filtered.filter(p =>
-        p.beviljatBidrag !== undefined && p.beviljatBidrag >= params.minAmount!
-      );
-    }
-
-    if (params.maxAmount !== undefined) {
-      filtered = filtered.filter(p =>
-        p.beviljatBidrag !== undefined && p.beviljatBidrag <= params.maxAmount!
-      );
-    }
-
-    if (params.limit) {
-      filtered = filtered.slice(0, params.limit);
-    }
-
-    return filtered;
-  }
-
-  async getProjectById(projectId: string): Promise<VinnovaProject | null> {
-    const allProjects = await this.fetchProjects();
-    return allProjects.find(p => p.projektID === projectId) || null;
-  }
-
-  async getProjectsByOrganization(organizationName: string, limit?: number): Promise<VinnovaProject[]> {
-    const projects = await this.searchProjects({
-      organization: organizationName,
-      limit,
-    });
-    return projects;
-  }
-
-  async getStatistics(startDate?: string): Promise<{
-    totalProjects: number;
-    totalFunding: number;
-    averageFunding: number;
-    topOrganizations: Array<{ name: string; count: number; totalFunding: number }>;
-    projectsByYear: Array<{ year: number; count: number; totalFunding: number }>;
-  }> {
-    const projects = await this.fetchProjects(startDate);
-
-    const totalFunding = projects.reduce((sum, p) => sum + (p.beviljatBidrag || 0), 0);
-    const projectsWithFunding = projects.filter(p => p.beviljatBidrag);
-    const averageFunding = projectsWithFunding.length > 0
-      ? totalFunding / projectsWithFunding.length
-      : 0;
-
-    const orgStats = new Map<string, { count: number; totalFunding: number }>();
-    projects.forEach(p => {
-      if (p.organisationNamn) {
-        const existing = orgStats.get(p.organisationNamn) || { count: 0, totalFunding: 0 };
-        existing.count++;
-        existing.totalFunding += p.beviljatBidrag || 0;
-        orgStats.set(p.organisationNamn, existing);
-      }
-    });
-
-    const topOrganizations = Array.from(orgStats.entries())
-      .map(([name, stats]) => ({ name, ...stats }))
-      .sort((a, b) => b.totalFunding - a.totalFunding)
-      .slice(0, 10);
-
-    const yearStats = new Map<number, { count: number; totalFunding: number }>();
-    projects.forEach(p => {
-      if (p.beviljandeAr) {
-        const existing = yearStats.get(p.beviljandeAr) || { count: 0, totalFunding: 0 };
-        existing.count++;
-        existing.totalFunding += p.beviljatBidrag || 0;
-        yearStats.set(p.beviljandeAr, existing);
-      }
-    });
-
-    const projectsByYear = Array.from(yearStats.entries())
-      .map(([year, stats]) => ({ year, ...stats }))
-      .sort((a, b) => a.year - b.year);
-
-    return {
-      totalProjects: projects.length,
-      totalFunding,
-      averageFunding,
-      topOrganizations,
-      projectsByYear,
-    };
   }
 }
